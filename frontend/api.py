@@ -3,8 +3,11 @@ from __future__ import annotations
 import os
 
 import requests
+from dotenv import load_dotenv
 
-API_BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8000")
+load_dotenv()  # picks up .env in the frontend directory (no-op if absent)
+
+API_BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8000").rstrip("/")
 
 
 def _url(path: str) -> str:
@@ -37,6 +40,10 @@ def api_get(path: str, timeout: int = 10):
 
 def api_post(path: str, json: dict | None = None, files=None, timeout: int = 120):
     return _handle(requests.post, _url(path), json=json, files=files, timeout=timeout)
+
+
+def api_patch(path: str, json: dict | None = None, timeout: int = 30):
+    return _handle(requests.patch, _url(path), json=json, timeout=timeout)
 
 
 def api_get_raw(path: str) -> str | None:

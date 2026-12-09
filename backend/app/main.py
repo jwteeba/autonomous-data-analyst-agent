@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
+import sqlalchemy
+from app.config import settings
 from app.graph import agent_graph
 from app.llm import LLMClient
 from app.llm import llm_client as _default_llm_client
-from app.tools.datasource import PostgresDataSource, _assert_readonly_sql
+from app.tools.datasource import SnowflakeDataSource, PostgresDataSource, _assert_readonly_sql
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,29 +29,122 @@ app = FastAPI(
 )
 app.mount("/files", StaticFiles(directory=str(OUTPUTS_DIR)), name="files")
 
-# In-memory stores
-DATASETS: dict[str, dict[str, Any]] = {}
-ANALYSES: dict[str, dict[str, Any]] = {}
+
+# ---------------------------------------------------------------------------
+# State store — Postgres-backed when APP_STATE_DATABASE_URL is set,
+# otherwise falls back to in-memory dicts (single-worker / dev mode).
+# ---------------------------------------------------------------------------
+
+def _make_state_engine() -> sqlalchemy.Engine | None:
+    url = settings.app_state_database_url
+    if not url:
+        return None
+    engine = sqlalchemy.create_engine(url, pool_pre_ping=True)
+    with engine.begin() as conn:
+        conn.execute(sqlalchemy.text("""
+            CREATE TABLE IF NOT EXISTS app_datasets (
+                id TEXT PRIMARY KEY,
+                data JSONB NOT NULL
+            )
+        """))
+        conn.execute(sqlalchemy.text("""
+            CREATE TABLE IF NOT EXISTS app_analyses (
+                id TEXT PRIMARY KEY,
+                data JSONB NOT NULL
+            )
+        """))
+    return engine
+
+
+_STATE_ENGINE = _make_state_engine()
+
+
+class _PgStore:
+    """Thin dict-like wrapper backed by a Postgres JSONB table.
+    Survives restarts and works across multiple worker processes.
+    """
+
+    def __init__(self, engine: sqlalchemy.Engine, table: str) -> None:
+        self._engine = engine
+        self._table = table
+
+    def _decode(self, val: Any) -> dict:
+        return val if isinstance(val, dict) else json.loads(val)
+
+    def get(self, key: str, default=None):
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sqlalchemy.text(f"SELECT data FROM {self._table} WHERE id = :id"),
+                {"id": key},
+            ).fetchone()
+        return self._decode(row[0]) if row else default
+
+    def __setitem__(self, key: str, value: dict) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sqlalchemy.text(f"""
+                    INSERT INTO {self._table} (id, data) VALUES (:id, :val::jsonb)
+                    ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data
+                """),
+                {"id": key, "val": json.dumps(value)},
+            )
+
+    def __delitem__(self, key: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sqlalchemy.text(f"DELETE FROM {self._table} WHERE id = :id"), {"id": key}
+            )
+
+    def __contains__(self, key: str) -> bool:
+        return self.get(key) is not None
+
+    def values(self):
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sqlalchemy.text(f"SELECT data FROM {self._table}")
+            ).fetchall()
+        for row in rows:
+            yield self._decode(row[0])
+
+
+if _STATE_ENGINE:
+    DATASETS: Any = _PgStore(_STATE_ENGINE, "app_datasets")
+    ANALYSES: Any = _PgStore(_STATE_ENGINE, "app_analyses")
+else:
+    DATASETS: dict[str, dict[str, Any]] = {}
+    ANALYSES: dict[str, dict[str, Any]] = {}
 
 
 class AnalyzeRequest(BaseModel):
     question: str
     dataset_id: str
     dataset_name: Optional[str] = None
+    table: Optional[str] = None
+    llm_provider: str = "anthropic"   # matches a key in llm.PROVIDERS
+    llm_api_key: Optional[str] = None
+    llm_model: Optional[str] = None
+    # legacy field aliases kept for backwards compatibility
     anthropic_api_key: Optional[str] = None
     anthropic_model: Optional[str] = None
 
 
 class ConnectDatabaseRequest(BaseModel):
+    # common
     name: str
-    host: str
-    port: int = 5432
+    db_type: str = "postgres"  # "postgres" | "snowflake"
     database: str
     user: str
     password: str
     table: Optional[str] = None
     query: Optional[str] = None
     db_schema: str = "public"
+    # postgres-only
+    host: Optional[str] = None
+    port: int = 5432
+    # snowflake-only
+    account: Optional[str] = None
+    warehouse: Optional[str] = None
+    role: Optional[str] = None
 
 
 @app.get("/health")
@@ -85,48 +181,123 @@ async def upload_dataset(file: UploadFile = File(...)):
 
 @app.post("/connect-database")
 def connect_database(req: ConnectDatabaseRequest):
-    if not req.table and not req.query:
-        raise HTTPException(400, "Provide either 'table' or 'query'.")
-    if req.table and req.query:
-        raise HTTPException(400, "Provide only one of 'table' or 'query', not both.")
     if req.query:
         try:
             _assert_readonly_sql(req.query)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
-    source = PostgresDataSource(
-        host=req.host,
-        port=req.port,
-        database=req.database,
-        user=req.user,
-        password=req.password,
-        table=req.table,
-        query=req.query,
-        db_schema=req.db_schema,
-    )
-    try:
-        source.test_connection()
-    except Exception as e:
-        raise HTTPException(400, f"Could not connect: {e}") from e
-
-    dataset_id = uuid.uuid4().hex[:10]
-    DATASETS[dataset_id] = {
-        "id": dataset_id,
-        "name": req.name,
-        "source": {
-            "type": "postgres",
-            "host": req.host,
-            "port": req.port,
+    if req.db_type == "snowflake":
+        if not req.account:
+            raise HTTPException(400, "'account' is required for Snowflake connections.")
+        source_obj = SnowflakeDataSource(
+            account=req.account,
+            user=req.user,
+            password=req.password,
+            database=req.database,
+            db_schema=req.db_schema,
+            warehouse=req.warehouse,
+            role=req.role,
+            table=req.table or "_placeholder_",  # tested before table is chosen
+            query=req.query,
+        ) if req.table or req.query else None
+        source_descriptor: dict[str, Any] = {
+            "type": "snowflake",
+            "account": req.account,
             "database": req.database,
+            "db_schema": req.db_schema,
+            "warehouse": req.warehouse,
+            "role": req.role,
             "user": req.user,
             "password": req.password,
             "table": req.table,
             "query": req.query,
+        }
+    else:
+        if not req.host:
+            raise HTTPException(400, "'host' is required for Postgres connections.")
+        source_obj = PostgresDataSource(
+            host=req.host,
+            port=req.port,
+            database=req.database,
+            user=req.user,
+            password=req.password,
+            table=req.table or "_placeholder_",
+            query=req.query,
+            db_schema=req.db_schema,
+        ) if req.table or req.query else None
+        source_descriptor = {
+            "type": "postgres",
+            "host": req.host,
+            "port": req.port,
+            "database": req.database,
             "db_schema": req.db_schema,
-        },
-    }
+            "user": req.user,
+            "password": req.password,
+            "table": req.table,
+            "query": req.query,
+        }
+
+    # Test connectivity using a minimal source (SELECT 1)
+    try:
+        _test_source = (
+            SnowflakeDataSource(
+                account=req.account, user=req.user, password=req.password,
+                database=req.database, db_schema=req.db_schema,
+                warehouse=req.warehouse, role=req.role, table="_test_",
+            ) if req.db_type == "snowflake"
+            else PostgresDataSource(
+                host=req.host, port=req.port, database=req.database,
+                user=req.user, password=req.password, table="_test_",
+                db_schema=req.db_schema,
+            )
+        )
+        _test_source.test_connection()
+    except Exception as e:
+        raise HTTPException(400, f"Could not connect: {e}") from e
+
+    dataset_id = uuid.uuid4().hex[:10]
+    DATASETS[dataset_id] = {"id": dataset_id, "name": req.name, "source": source_descriptor}
     return {"dataset_id": dataset_id, "name": req.name, "status": "connected"}
+
+
+@app.get("/connections/{dataset_id}/tables")
+def list_connection_tables(dataset_id: str):
+    """Return all tables visible in the connected database schema."""
+    ds = DATASETS.get(dataset_id)
+    if not ds:
+        raise HTTPException(404, "Dataset not found")
+    from app.tools.datasource import build_data_source
+    src = ds["source"]
+    # Need a valid table/query to build the source; use a dummy for list_tables
+    probe = {**src, "table": src.get("table") or "_probe_", "query": None}
+    try:
+        source = build_data_source(probe)
+        tables = source.list_tables()
+    except Exception as e:
+        raise HTTPException(400, f"Could not list tables: {e}") from e
+    return {"tables": tables}
+
+
+@app.patch("/connections/{dataset_id}/table")
+def set_connection_table(dataset_id: str, body: dict = None):
+    """Update the active table (or query) for an existing connection."""
+    ds = DATASETS.get(dataset_id)
+    if not ds:
+        raise HTTPException(404, "Dataset not found")
+    body = body or {}
+    table = body.get("table")
+    query = body.get("query")
+    if not table and not query:
+        raise HTTPException(400, "Provide 'table' or 'query'.")
+    if query:
+        try:
+            _assert_readonly_sql(query)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+    updated = {**ds, "source": {**ds["source"], "table": table, "query": query}}
+    DATASETS[dataset_id] = updated
+    return {"dataset_id": dataset_id, "table": table, "query": query}
 
 
 @app.post("/datasets/{dataset_id}/refresh")
@@ -149,11 +320,15 @@ async def analyze(req: AnalyzeRequest):
     analysis_id = uuid.uuid4().hex[:10]
     t0 = time.time()
 
-    llm = LLMClient(api_key=req.anthropic_api_key, model=req.anthropic_model)
+    llm = LLMClient(
+        provider=req.llm_provider,
+        api_key=req.llm_api_key or req.anthropic_api_key,
+        model=req.llm_model or req.anthropic_model,
+    )
 
     initial_state = {
         "question": req.question,
-        "dataset_source": ds["source"],
+        "dataset_source": {**ds["source"], **(({"table": req.table, "query": None}) if req.table else {})},
         "dataset_name": req.dataset_name or ds["name"],
         "llm_client": llm,
         "trace": [],

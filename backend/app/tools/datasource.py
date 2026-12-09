@@ -39,6 +39,7 @@ class DataSource(Protocol):
 
     def load(self) -> pd.DataFrame: ...
     def describe(self) -> dict[str, Any]: ...
+    def list_tables(self) -> list[dict[str, str]]: ...
 
 
 class FileDataSource:
@@ -73,12 +74,10 @@ class FileDataSource:
         raise ValueError(f"Unsupported dataset format: {suffix}")
 
     def describe(self) -> dict[str, Any]:
-        """Return a descriptor dict for this data source.
-
-        Returns:
-            A dict with keys ``type`` and ``path``.
-        """
         return {"type": "file", "path": str(self.path)}
+
+    def list_tables(self) -> list[dict[str, str]]:
+        return []  # not applicable for file sources
 
 
 class PostgresDataSource:
@@ -202,11 +201,6 @@ class PostgresDataSource:
         return df
 
     def describe(self) -> dict[str, Any]:
-        """Return a descriptor dict for this data source.
-
-        Returns:
-            A dict with connection metadata (type, host, port, database, table, query, user).
-        """
         return {
             "type": "postgres",
             "host": self.host,
@@ -216,6 +210,129 @@ class PostgresDataSource:
             "query": self.query,
             "user": self.user,
         }
+
+    def list_tables(self) -> list[dict[str, str]]:
+        """Return all user tables in the configured schema as [{schema, table}]."""
+        import sqlalchemy
+
+        engine = sqlalchemy.create_engine(
+            self._engine_url(), connect_args=self._connect_args()
+        )
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    sqlalchemy.text(
+                        "SELECT table_schema, table_name FROM information_schema.tables "
+                        "WHERE table_type = 'BASE TABLE' "
+                        "  AND table_schema NOT IN ('pg_catalog','information_schema') "
+                        "ORDER BY table_schema, table_name"
+                    )
+                ).fetchall()
+        finally:
+            engine.dispose()
+        return [{"schema": r[0], "table": r[1]} for r in rows]
+
+
+class SnowflakeDataSource:
+    """
+    Read-only connection to a Snowflake table or query.
+    Uses snowflake-sqlalchemy; credentials never leave the backend.
+    """
+
+    def __init__(
+        self,
+        account: str,
+        user: str,
+        password: str,
+        database: str,
+        db_schema: str = "PUBLIC",
+        warehouse: str | None = None,
+        role: str | None = None,
+        table: str | None = None,
+        query: str | None = None,
+    ):
+        if not table and not query:
+            raise ValueError("Provide either 'table' or 'query'.")
+        if table and query:
+            raise ValueError("Provide only one of 'table' or 'query', not both.")
+        self.account = account
+        self.user = user
+        self.password = password
+        self.database = database
+        self.db_schema = db_schema
+        self.warehouse = warehouse
+        self.role = role
+        self.table = table
+        self.query = query
+
+    def _engine_url(self) -> str:
+        from snowflake.sqlalchemy import URL
+        params: dict[str, Any] = dict(
+            account=self.account,
+            user=self.user,
+            password=self.password,
+            database=self.database,
+            schema=self.db_schema,
+        )
+        if self.warehouse:
+            params["warehouse"] = self.warehouse
+        if self.role:
+            params["role"] = self.role
+        return str(URL(**params))
+
+    def _select_sql(self) -> str:
+        if self.query:
+            return self.query
+        return f'SELECT * FROM "{self.db_schema}"."{self.table}"'
+
+    def test_connection(self) -> None:
+        import sqlalchemy
+        engine = sqlalchemy.create_engine(self._engine_url())
+        try:
+            with engine.connect() as conn:
+                conn.execute(sqlalchemy.text("SELECT 1"))
+        finally:
+            engine.dispose()
+
+    def load(self) -> pd.DataFrame:
+        import sqlalchemy
+        sql = self._select_sql()
+        _assert_readonly_sql(sql)
+        engine = sqlalchemy.create_engine(self._engine_url())
+        try:
+            df = pd.read_sql(sqlalchemy.text(sql), engine)
+        finally:
+            engine.dispose()
+        return df
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "type": "snowflake",
+            "account": self.account,
+            "database": self.database,
+            "schema": self.db_schema,
+            "warehouse": self.warehouse,
+            "table": self.table,
+            "query": self.query,
+            "user": self.user,
+        }
+
+    def list_tables(self) -> list[dict[str, str]]:
+        """Return all tables visible in the connected database as [{schema, table}]."""
+        import sqlalchemy
+        engine = sqlalchemy.create_engine(self._engine_url())
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    sqlalchemy.text(
+                        "SELECT table_schema, table_name FROM information_schema.tables "
+                        "WHERE table_type = 'BASE TABLE' "
+                        "ORDER BY table_schema, table_name"
+                    )
+                ).fetchall()
+        finally:
+            engine.dispose()
+        return [{"schema": r[0], "table": r[1]} for r in rows]
 
 
 def build_data_source(descriptor: dict[str, Any]) -> DataSource:
@@ -242,5 +359,17 @@ def build_data_source(descriptor: dict[str, Any]) -> DataSource:
             table=descriptor.get("table"),
             query=descriptor.get("query"),
             db_schema=descriptor.get("db_schema", "public"),
+        )
+    if kind == "snowflake":
+        return SnowflakeDataSource(
+            account=descriptor["account"],
+            user=descriptor["user"],
+            password=descriptor["password"],
+            database=descriptor["database"],
+            db_schema=descriptor.get("db_schema", "PUBLIC"),
+            warehouse=descriptor.get("warehouse"),
+            role=descriptor.get("role"),
+            table=descriptor.get("table"),
+            query=descriptor.get("query"),
         )
     raise ValueError(f"Unknown data source type: {kind!r}")

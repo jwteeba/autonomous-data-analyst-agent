@@ -5,7 +5,6 @@ import time
 import numpy as np
 import pandas as pd
 from app.state import AgentState
-from scipy import stats as scipy_stats
 
 
 def _descriptive_stats(df: pd.DataFrame) -> dict:
@@ -56,36 +55,39 @@ def _trend_regression(df: pd.DataFrame, date_col: str, value_col: str) -> dict |
     if len(monthly) < 4:
         return None
 
-    x = np.arange(len(monthly))
-    y = monthly.values
-    slope, intercept, r_value, p_value, std_err = scipy_stats.linregress(x, y)
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
 
-    # 95% CI on the slope
-    t_crit = scipy_stats.t.ppf(0.975, df=len(x) - 2)
-    slope_ci = (slope - t_crit * std_err, slope + t_crit * std_err)
+    # Holt's linear (trend-aware) smoothing; add seasonal_periods + seasonal="add"
+    # if you have ≥ 2 full seasonal cycles in the data.
+    fit = ExponentialSmoothing(
+        monthly,
+        trend="add",
+        seasonal=None,
+        initialization_method="estimated",
+    ).fit(optimized=True)
 
-    # simple 3-month forecast by extrapolating the linear trend
-    future_x = np.arange(len(monthly), len(monthly) + 3)
-    forecast_values = intercept + slope * future_x
-    future_index = pd.date_range(
-        monthly.index[-1] + pd.DateOffset(months=1), periods=3, freq="MS"
-    )
+    forecast_values = fit.forecast(3)
+    future_index = forecast_values.index
+
+    # Approximate 95% CI via in-sample residual std
+    resid_std = float(fit.resid.std())
+    t_mult = 1.96
+    ci_half = t_mult * resid_std
 
     return {
         "monthly_series": {
             str(k.date()): round(float(v), 2) for k, v in monthly.items()
         },
-        "slope_per_month": round(float(slope), 2),
-        "slope_95ci": [round(float(slope_ci[0]), 2), round(float(slope_ci[1]), 2)],
-        "r_squared": round(float(r_value**2), 3),
-        "p_value": float(p_value),
-        "statistically_significant_trend": bool(p_value < 0.05),
         "forecast_next_3_months": {
             str(k.date()): round(float(v), 2)
             for k, v in zip(future_index, forecast_values)
         },
-        "method": "OLS linear trend on monthly aggregates (statsmodels/scipy linregress); "
-        "adequate for a short horizon, not a substitute for seasonal models on longer series.",
+        "forecast_95ci_half_width": round(ci_half, 2),
+        "smoothing_level": round(float(fit.params["smoothing_level"]), 4),
+        "smoothing_trend": round(float(fit.params["smoothing_trend"]), 4),
+        "aic": round(float(fit.aic), 2),
+        "method": "Holt's double exponential smoothing (trend-aware); "
+        "add seasonal_periods + seasonal='add' for seasonal data.",
     }
 
 

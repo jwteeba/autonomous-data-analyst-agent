@@ -17,6 +17,9 @@ def _cache_key(descriptor: dict[str, Any]) -> str:
     if dtype == "postgres":
         table_or_query = descriptor.get("table") or descriptor.get("query", "")
         return f"postgres:{descriptor.get('host')}:{descriptor.get('port')}:{descriptor.get('database')}:{table_or_query}"
+    if dtype == "snowflake":
+        table_or_query = descriptor.get("table") or descriptor.get("query", "")
+        return f"snowflake:{descriptor.get('account')}:{descriptor.get('database')}:{descriptor.get('db_schema')}:{table_or_query}"
     raise ValueError(f"Unknown data source type: {dtype}")
 
 
