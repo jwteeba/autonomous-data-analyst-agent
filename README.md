@@ -155,12 +155,11 @@ cd frontend && API_BASE_URL=http://localhost:8000 streamlit run streamlit_app.py
   steps, fewer boxes.
 - **State store**: `DATASETS`/`ANALYSES` are in-memory dicts, not a Postgres
   table of their own — swap for real tables before running more than one
-  worker process (the irony of using Postgres for *data* but not yet for
-  *app state* is a good next slice to build).
+  worker process.
 - **Single dataset table per query**: the SQL agent queries one `dataset`
   table per source. `TODO`: Multi-table joins across two connected databases.
 - **Forecasting**: a linear OLS trend, not Prophet/statsmodels seasonal
   models — deliberately labeled "directional only" in every report.
 - **SQL generation without a live LLM**: falls back to a keyword-driven
   heuristic query builder. Real, tested, working SQL — just not free-form
-  NL→SQL. Set `ANTHROPIC_API_KEY` for real NL→SQL generation.
+  NL→SQL. Set `LLM provider API_KEY` for real NL→SQL generation.
