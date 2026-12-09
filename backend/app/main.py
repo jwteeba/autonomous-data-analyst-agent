@@ -30,10 +30,10 @@ app = FastAPI(
 app.mount("/files", StaticFiles(directory=str(OUTPUTS_DIR)), name="files")
 
 
-# ---------------------------------------------------------------------------
+
 # State store — Postgres-backed when APP_STATE_DATABASE_URL is set,
 # otherwise falls back to in-memory dicts (single-worker / dev mode).
-# ---------------------------------------------------------------------------
+
 
 def _make_state_engine() -> sqlalchemy.Engine | None:
     url = settings.app_state_database_url
@@ -168,15 +168,16 @@ def list_datasets():
 
 @app.post("/upload")
 async def upload_dataset(file: UploadFile = File(...)):
-    suffix = Path(file.filename).suffix.lower()
+    safe_name = Path(file.filename).name  # strip any path components
+    suffix = Path(safe_name).suffix.lower()
     if suffix not in (".csv", ".xlsx", ".xls", ".json", ".parquet"):
         raise HTTPException(400, f"Unsupported file type: {suffix}")
     dest = UPLOAD_DIR / f"{uuid.uuid4().hex[:10]}{suffix}"
     dest.write_bytes(await file.read())
     dataset_id = uuid.uuid4().hex[:10]
     source = {"type": "file", "path": str(dest)}
-    DATASETS[dataset_id] = {"id": dataset_id, "name": file.filename, "source": source}
-    return {"dataset_id": dataset_id, "name": file.filename, "source": source}
+    DATASETS[dataset_id] = {"id": dataset_id, "name": safe_name, "source": source}
+    return {"dataset_id": dataset_id, "name": safe_name, "source": source}
 
 
 @app.post("/connect-database")

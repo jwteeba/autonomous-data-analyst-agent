@@ -26,12 +26,12 @@ from app.config import settings
 # ---------------------------------------------------------------------------
 PROVIDERS: dict[str, str] = {
     "anthropic": settings.anthropic_model,
-    "openai":    settings.openai_model,
+    "openai": settings.openai_model,
 }
 
 _ENV_KEYS: dict[str, Optional[str]] = {
     "anthropic": settings.anthropic_api_key,
-    "openai":    settings.openai_api_key,
+    "openai": settings.openai_api_key,
 }
 
 
@@ -51,7 +51,9 @@ class LLMClient:
         self.api_key = api_key or _ENV_KEYS.get(self.provider_name)
         self.model = model or PROVIDERS.get(self.provider_name, "")
         self.live = bool(self.api_key) and httpx is not None
-        self.provider = f"{self.provider_name}-live" if self.live else "rule-based-fallback"
+        self.provider = (
+            f"{self.provider_name}-live" if self.live else "rule-based-fallback"
+        )
         self.error: Optional[str] = None
 
     async def complete(
@@ -61,7 +63,9 @@ class LLMClient:
             try:
                 method = getattr(self, f"_complete_{self.provider_name}", None)
                 if method is None:
-                    raise NotImplementedError(f"No implementation for provider '{self.provider_name}'")
+                    raise NotImplementedError(
+                        f"No implementation for provider '{self.provider_name}'"
+                    )
                 return await method(system, user, max_tokens=max_tokens)
             except Exception as e:
                 self.live = False
@@ -74,7 +78,9 @@ class LLMClient:
     # Provider implementations
     # ------------------------------------------------------------------
 
-    async def _complete_anthropic(self, system: str, user: str, *, max_tokens: int) -> str:
+    async def _complete_anthropic(
+        self, system: str, user: str, *, max_tokens: int
+    ) -> str:
         assert httpx is not None
         headers = {
             "x-api-key": self.api_key,
@@ -132,17 +138,30 @@ class LLMClient:
             plan = {
                 "needs_sql": True,
                 "needs_stats": any(
-                    k in text for k in ["correlat", "significan", "confidence", "hypothesis", "regress"]
+                    k in text
+                    for k in [
+                        "correlat",
+                        "significan",
+                        "confidence",
+                        "hypothesis",
+                        "regress",
+                    ]
                 ),
-                "needs_forecast": any(k in text for k in ["forecast", "predict", "next", "trend"]),
-                "needs_segmentation": any(k in text for k in ["segment", "cohort", "churn", "retention"]),
+                "needs_forecast": any(
+                    k in text for k in ["forecast", "predict", "next", "trend"]
+                ),
+                "needs_segmentation": any(
+                    k in text for k in ["segment", "cohort", "churn", "retention"]
+                ),
                 "intent": "general_analysis",
                 "reasoning": "rule-based fallback: keyword match on the question (no API key supplied)",
             }
             return json.dumps(plan)
 
         if json_mode:
-            return json.dumps({"note": "fallback LLM: no API key supplied", "content": []})
+            return json.dumps(
+                {"note": "fallback LLM: no API key supplied", "content": []}
+            )
 
         if self.error:
             return (

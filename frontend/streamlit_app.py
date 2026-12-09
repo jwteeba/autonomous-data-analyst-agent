@@ -6,6 +6,10 @@ from io import BytesIO
 import streamlit as st
 from api import (
     API_BASE_URL,
+    DEFAULT_PG_HOST,
+    DEFAULT_PG_PORT,
+    DEFAULT_PG_DB,
+    DEFAULT_PG_USER,
     api_get,
     api_get_raw,
     api_patch,
@@ -32,15 +36,17 @@ def _add_dataset(name: str, source: dict) -> bool:
     for d in st.session_state["datasets"].values():
         if d["source"].get("dataset_id") == new_id:
             return False
-    st.session_state["datasets"][uuid.uuid4().hex[:8]] = {"name": name, "source": source}
+    st.session_state["datasets"][uuid.uuid4().hex[:8]] = {
+        "name": name,
+        "source": source,
+    }
     return True
 
 
-# ---------------------------------------------------------------------------
 # Deliberate visual polish beyond the theme file: a console-like monospace
 # treatment for anything code/data (SQL, trace, stats) so it reads as an
 # analytical instrument rather than a generic chat wrapper.
-# ---------------------------------------------------------------------------
+
 st.markdown(
     """
 <style>
@@ -82,10 +88,8 @@ st.markdown(
 )
 
 
-# ---------------------------------------------------------------------------
 # Shared rendering: an analysis record (from /analyze or /analysis/{id})
 # renders identically whether it's fresh or pulled from history.
-# ---------------------------------------------------------------------------
 
 
 def render_analysis(record: dict, key_prefix: str = "analyze"):
@@ -203,9 +207,7 @@ def render_analysis(record: dict, key_prefix: str = "analyze"):
             )
 
 
-# ---------------------------------------------------------------------------
 # Sidebar: connection status + all credentials, session-scoped only
-# ---------------------------------------------------------------------------
 
 with st.sidebar:
     st.markdown("### ◆ Data Analyst Agent")
@@ -223,8 +225,16 @@ with st.sidebar:
 
     # Registry — add new providers here; the UI updates automatically.
     LLM_PROVIDERS = {
-        "anthropic": {"label": "Anthropic (Claude)", "placeholder": "sk-ant-...", "default_model": "claude-sonnet-4-6"},
-        "openai":    {"label": "OpenAI (ChatGPT)",    "placeholder": "sk-...",       "default_model": "gpt-4o"},
+        "anthropic": {
+            "label": "Anthropic (Claude)",
+            "placeholder": "sk-ant-...",
+            "default_model": "claude-sonnet-4-6",
+        },
+        "openai": {
+            "label": "OpenAI (ChatGPT)",
+            "placeholder": "sk-...",
+            "default_model": "gpt-4o",
+        },
     }
     provider_keys = list(LLM_PROVIDERS.keys())
     st.session_state.setdefault("llm_provider", provider_keys[0])
@@ -270,9 +280,7 @@ st.title("Autonomous Data Analyst Agent")
 tab_analyze, tab_connect, tab_history = st.tabs(["Analyze", "Connect Data", "History"])
 
 
-# ---------------------------------------------------------------------------
 # Tab: Analyze
-# ---------------------------------------------------------------------------
 
 with tab_analyze:
     datasets = st.session_state["datasets"]
@@ -298,7 +306,9 @@ with tab_analyze:
             # For DB connections, fetch the table list and let the user pick
             selected_table = None
             if is_db:
-                tables_resp, tables_err = api_get(f"/connections/{src['dataset_id']}/tables")
+                tables_resp, tables_err = api_get(
+                    f"/connections/{src['dataset_id']}/tables"
+                )
                 if tables_err:
                     st.error(tables_err)
                 else:
@@ -337,10 +347,17 @@ with tab_analyze:
                     payload = {
                         "question": question,
                         "dataset_id": src["dataset_id"],
-                        "dataset_name": f"{selected['name']} · {selected_table}" if selected_table else selected["name"],
+                        "dataset_name": (
+                            f"{selected['name']} · {selected_table}"
+                            if selected_table
+                            else selected["name"]
+                        ),
                         "llm_provider": st.session_state["llm_provider"],
                         "llm_api_key": st.session_state["llm_api_key"] or None,
-                        "llm_model": st.session_state.get(f"llm_model_{st.session_state['llm_provider']}") or None,
+                        "llm_model": st.session_state.get(
+                            f"llm_model_{st.session_state['llm_provider']}"
+                        )
+                        or None,
                     }
                     if selected_table:
                         payload["table"] = selected_table
@@ -349,7 +366,9 @@ with tab_analyze:
                     st.error(err)
                 else:
                     if not api_key_present:
-                        st.warning("No API key was sent — rule-based fallback was used. Enter your key in the sidebar and click Run again.")
+                        st.warning(
+                            "No API key was sent — rule-based fallback was used. Enter your key in the sidebar and click Run again."
+                        )
                     st.session_state["last_result"] = record
 
         if st.session_state.get("last_result"):
@@ -357,12 +376,12 @@ with tab_analyze:
             render_analysis(st.session_state["last_result"])
 
 
-# ---------------------------------------------------------------------------
 # Tab: Connect Data
-# ---------------------------------------------------------------------------
 
 with tab_connect:
-    upload_tab, pg_tab, sf_tab = st.tabs(["📁 Upload File", "🐘 PostgreSQL", "❄️ Snowflake"])
+    upload_tab, pg_tab, sf_tab = st.tabs(
+        ["📁 Upload File", "🐘 PostgreSQL", "❄️ Snowflake"]
+    )
 
     # --- Upload ---
     with upload_tab:
@@ -377,52 +396,68 @@ with tab_connect:
                 if err:
                     st.error(f"Upload failed: {err}")
                 else:
-                    added = _add_dataset(resp["name"], {"_ref": True, "dataset_id": resp["dataset_id"]})
+                    added = _add_dataset(
+                        resp["name"], {"_ref": True, "dataset_id": resp["dataset_id"]}
+                    )
                     if added:
                         st.success(f"Added: {resp['name']}")
                         st.rerun()
                     else:
                         st.info(f"{resp['name']} is already in your list.")
 
-    # --- Postgres ---
+    # Postgres
     with pg_tab:
         st.caption("Connects to the full schema — choose a table in the Analyze tab.")
         with st.form("pg_form"):
             pg_name = st.text_input("Display name", placeholder="e.g. Production DB")
             c1, c2 = st.columns(2)
             with c1:
-                pg_host = st.text_input("Host", value="localhost")
-                pg_db = st.text_input("Database")
-                pg_user = st.text_input("User")
+                pg_host = st.text_input("Host", value=DEFAULT_PG_HOST)
+                pg_db = st.text_input("Database", value=DEFAULT_PG_DB)
+                pg_user = st.text_input("User", value=DEFAULT_PG_USER)
             with c2:
-                pg_port = st.number_input("Port", value=5432, step=1)
+                pg_port = st.number_input("Port", value=DEFAULT_PG_PORT, step=1)
                 pg_schema = st.text_input("Schema", value="public")
                 pg_password = st.text_input("Password", type="password")
-            pg_submitted = st.form_submit_button("Test & Connect", type="primary", width="stretch")
+            pg_submitted = st.form_submit_button(
+                "Test & Connect", type="primary", width="stretch"
+            )
 
         if pg_submitted:
             with st.spinner("Connecting..."):
-                resp, err = api_post("/connect-database", json={
-                    "name": pg_name or f"{pg_db} (postgres)",
-                    "db_type": "postgres",
-                    "host": pg_host, "port": int(pg_port),
-                    "database": pg_db, "user": pg_user,
-                    "password": pg_password, "db_schema": pg_schema,
-                })
+                resp, err = api_post(
+                    "/connect-database",
+                    json={
+                        "name": pg_name or f"{pg_db} (postgres)",
+                        "db_type": "postgres",
+                        "host": pg_host,
+                        "port": int(pg_port),
+                        "database": pg_db,
+                        "user": pg_user,
+                        "password": pg_password,
+                        "db_schema": pg_schema,
+                    },
+                )
             if err:
                 st.error(err)
             else:
                 added = _add_dataset(
                     resp["name"],
-                    {"_ref": True, "db_connection": True, "dataset_id": resp["dataset_id"]},
+                    {
+                        "_ref": True,
+                        "db_connection": True,
+                        "dataset_id": resp["dataset_id"],
+                    },
                 )
                 if added:
-                    st.success(f"Connected: **{resp['name']}** — pick a table in the Analyze tab.")
+                    st.success(
+                        f"Connected: **{resp['name']}** — pick a table in the Analyze tab."
+                    )
                     st.rerun()
                 else:
                     st.info("This connection is already in your list.")
 
-    # --- Snowflake ---
+    # Snowflake
     with sf_tab:
         st.caption("Connects to the full schema — choose a table in the Analyze tab.")
         with st.form("sf_form"):
@@ -437,28 +472,41 @@ with tab_connect:
                 sf_warehouse = st.text_input("Warehouse (optional)")
                 sf_role = st.text_input("Role (optional)")
                 sf_password = st.text_input("Password", type="password")
-            sf_submitted = st.form_submit_button("Test & Connect", type="primary", width="stretch")
+            sf_submitted = st.form_submit_button(
+                "Test & Connect", type="primary", width="stretch"
+            )
 
         if sf_submitted:
             with st.spinner("Connecting..."):
-                resp, err = api_post("/connect-database", json={
-                    "name": sf_name or f"{sf_db} (snowflake)",
-                    "db_type": "snowflake",
-                    "account": sf_account, "database": sf_db,
-                    "db_schema": sf_schema, "user": sf_user,
-                    "password": sf_password,
-                    "warehouse": sf_warehouse or None,
-                    "role": sf_role or None,
-                })
+                resp, err = api_post(
+                    "/connect-database",
+                    json={
+                        "name": sf_name or f"{sf_db} (snowflake)",
+                        "db_type": "snowflake",
+                        "account": sf_account,
+                        "database": sf_db,
+                        "db_schema": sf_schema,
+                        "user": sf_user,
+                        "password": sf_password,
+                        "warehouse": sf_warehouse or None,
+                        "role": sf_role or None,
+                    },
+                )
             if err:
                 st.error(err)
             else:
                 added = _add_dataset(
                     resp["name"],
-                    {"_ref": True, "db_connection": True, "dataset_id": resp["dataset_id"]},
+                    {
+                        "_ref": True,
+                        "db_connection": True,
+                        "dataset_id": resp["dataset_id"],
+                    },
                 )
                 if added:
-                    st.success(f"Connected: **{resp['name']}** — pick a table in the Analyze tab.")
+                    st.success(
+                        f"Connected: **{resp['name']}** — pick a table in the Analyze tab."
+                    )
                     st.rerun()
                 else:
                     st.info("This connection is already in your list.")
@@ -485,10 +533,7 @@ with tab_connect:
                     st.rerun()
 
 
-
-# ---------------------------------------------------------------------------
 # Tab: History
-# ---------------------------------------------------------------------------
 
 with tab_history:
     history_resp, err = api_get("/history")

@@ -9,6 +9,11 @@ load_dotenv()  # picks up .env in the frontend directory (no-op if absent)
 
 API_BASE_URL = os.environ.get("API_BASE_URL", "http://localhost:8000").rstrip("/")
 
+DEFAULT_PG_HOST = os.environ.get("POSTGRES_HOST", "")
+DEFAULT_PG_PORT = int(os.environ.get("POSTGRES_PORT", "5432"))
+DEFAULT_PG_DB = os.environ.get("POSTGRES_DB", "")
+DEFAULT_PG_USER = os.environ.get("POSTGRES_USER", "")
+
 
 def _url(path: str) -> str:
     return f"{API_BASE_URL}{path}"

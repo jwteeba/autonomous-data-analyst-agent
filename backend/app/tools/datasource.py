@@ -267,6 +267,7 @@ class SnowflakeDataSource:
 
     def _engine_url(self) -> str:
         from snowflake.sqlalchemy import URL
+
         params: dict[str, Any] = dict(
             account=self.account,
             user=self.user,
@@ -287,6 +288,7 @@ class SnowflakeDataSource:
 
     def test_connection(self) -> None:
         import sqlalchemy
+
         engine = sqlalchemy.create_engine(self._engine_url())
         try:
             with engine.connect() as conn:
@@ -296,6 +298,7 @@ class SnowflakeDataSource:
 
     def load(self) -> pd.DataFrame:
         import sqlalchemy
+
         sql = self._select_sql()
         _assert_readonly_sql(sql)
         engine = sqlalchemy.create_engine(self._engine_url())
@@ -320,6 +323,7 @@ class SnowflakeDataSource:
     def list_tables(self) -> list[dict[str, str]]:
         """Return all tables visible in the connected database as [{schema, table}]."""
         import sqlalchemy
+
         engine = sqlalchemy.create_engine(self._engine_url())
         try:
             with engine.connect() as conn:
