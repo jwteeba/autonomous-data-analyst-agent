@@ -6,10 +6,12 @@ import time
 from app.state import AgentState
 from app.tools.sql_tool import SQLValidationError
 
-SYSTEM = """You are the SQL Agent. Given a table named `dataset` and its schema,
-write ONE read-only DuckDB SQL query (SELECT or WITH only) that best answers
-the business question. Respond with ONLY the SQL, no explanation, no markdown
-fences."""
+SYSTEM = """You are the SQL Agent. You are given one or more tables loaded from
+a relational database (e.g. PostgreSQL, Snowflake, Redshift) into an in-memory
+DuckDB session. Write ONE read-only DuckDB SQL query (SELECT or WITH only) that
+best answers the business question. Use JOINs across tables when the question
+requires data from multiple tables. Respond with ONLY the SQL, no explanation,
+no markdown fences."""
 
 
 def _heuristic_query(question: str, columns: list[str]) -> tuple[str, str]:
@@ -95,6 +97,11 @@ async def sql_agent_node(state: AgentState) -> AgentState:
         return {**state, "trace": trace}
 
     columns = [c["name"] for c in state["schema"]["columns"]]
+    all_tables = state["schema"].get("tables", {"dataset": {"columns": state["schema"]["columns"]}})
+    schema_context = "\n".join(
+        f"Table `{tname}`: columns={[c['name'] for c in tinfo['columns']]}"
+        for tname, tinfo in all_tables.items()
+    )
     if "llm_client" in state:
         llm_client = state["llm_client"]
     else:
@@ -103,7 +110,7 @@ async def sql_agent_node(state: AgentState) -> AgentState:
     if llm_client.live:
         raw_sql = await llm_client.complete(
             SYSTEM,
-            f"Question: {state['question']}\nColumns: {columns}\nTable: dataset",
+            f"Question: {state['question']}\nTables:\n{schema_context}",
             max_tokens=400,
         )
         sql = re.sub(r"^```sql|```$", "", raw_sql.strip(), flags=re.MULTILINE).strip()

@@ -305,6 +305,7 @@ with tab_analyze:
 
             # For DB connections, fetch the table list and let the user pick
             selected_table = None
+            extra_tables: list[dict] = []
             if is_db:
                 tables_resp, tables_err = api_get(
                     f"/connections/{src['dataset_id']}/tables"
@@ -317,8 +318,19 @@ with tab_analyze:
                         for t in tables_resp.get("tables", [])
                     ]
                     if table_labels:
-                        chosen_label = st.selectbox("Table", table_labels)
+                        chosen_label = st.selectbox("Primary table", table_labels)
                         selected_table = chosen_label.split(".", 1)[1]
+                        extra_labels = st.multiselect(
+                            "Join with (optional)",
+                            [l for l in table_labels if l != chosen_label],
+                        )
+                        for lbl in extra_labels:
+                            tbl = lbl.split(".", 1)[1]
+                            extra_tables.append({
+                                "dataset_id": src["dataset_id"],
+                                "table_name": tbl,
+                                "table": tbl,
+                            })
                     else:
                         st.warning("No tables found in this connection.")
             else:
@@ -358,6 +370,7 @@ with tab_analyze:
                             f"llm_model_{st.session_state['llm_provider']}"
                         )
                         or None,
+                        "extra_sources": extra_tables,
                     }
                     if selected_table:
                         payload["table"] = selected_table

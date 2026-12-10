@@ -120,10 +120,10 @@ class AnalyzeRequest(BaseModel):
     dataset_id: str
     dataset_name: Optional[str] = None
     table: Optional[str] = None
-    llm_provider: str = "anthropic"   # matches a key in llm.PROVIDERS
+    extra_sources: list[dict] = []  # [{"dataset_id": str, "table_name": str}]
+    llm_provider: str = "anthropic"
     llm_api_key: Optional[str] = None
     llm_model: Optional[str] = None
-    # legacy field aliases kept for backwards compatibility
     anthropic_api_key: Optional[str] = None
     anthropic_model: Optional[str] = None
 
@@ -327,10 +327,23 @@ async def analyze(req: AnalyzeRequest):
         model=req.llm_model or req.anthropic_model,
     )
 
+    # Resolve extra_sources: look up each dataset_id and attach its source descriptor
+    resolved_extras = []
+    for ex in req.extra_sources:
+        ex_ds = DATASETS.get(ex["dataset_id"])
+        if not ex_ds:
+            raise HTTPException(404, f"Extra dataset '{ex['dataset_id']}' not found")
+        ex_source = {**ex_ds["source"]}
+        if ex.get("table"):
+            ex_source["table"] = ex["table"]
+            ex_source["query"] = None
+        resolved_extras.append({"table_name": ex["table_name"], "source": ex_source})
+
     initial_state = {
         "question": req.question,
         "dataset_source": {**ds["source"], **(({"table": req.table, "query": None}) if req.table else {})},
         "dataset_name": req.dataset_name or ds["name"],
+        "extra_sources": resolved_extras,
         "llm_client": llm,
         "trace": [],
         "retries": 0,

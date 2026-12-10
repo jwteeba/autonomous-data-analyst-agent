@@ -36,29 +36,26 @@ def invalidate_cache(descriptor: dict[str, Any]) -> None:
 
 
 async def discovery_node(state: AgentState) -> AgentState:
-    """
-    Builds a fresh SQLTool for this request only, from the dataset_source
-    descriptor the request supplied (which may include Postgres credentials
-    sent directly by the frontend). The tool — and any credentials it
-    holds — lives only in this request's `state` dict and is garbage
-    collected once the graph run returns. Nothing is cached across
-    requests, so no dataset connection or credential outlives a single
-    /analyze call, and no data from one user's request is ever reachable
-    from another user's request.
-    """
     t0 = time.time()
     source = build_data_source(state["dataset_source"])
     tool = SQLTool(source)
-    schema = tool.schema()
 
+    for extra in state.get("extra_sources") or []:
+        extra_source = build_data_source(extra["source"])
+        tool.register_table(extra["table_name"], extra_source)
+
+    schema = tool.schema()
+    tables_detail = ", ".join(
+        f"{t}({s['row_count']} rows)"
+        for t, s in schema.get("tables", {"dataset": schema}).items()
+    )
     trace = state.get("trace", [])
     trace.append(
         {
             "node": "dataset_discovery_and_schema",
             "duration_ms": round((time.time() - t0) * 1000, 1),
             "status": "ok",
-            "detail": f"source={state['dataset_source'].get('type')}, "
-            f"{schema['row_count']} rows, {len(schema['columns'])} columns",
+            "detail": f"source={state['dataset_source'].get('type')}, tables=[{tables_detail}]",
         }
     )
     return {**state, "sql_tool": tool, "schema": schema, "trace": trace}

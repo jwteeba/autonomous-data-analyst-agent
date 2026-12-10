@@ -43,6 +43,14 @@ class SQLTool:
         df = source.load()
         self.con.register("raw_df", df)
         self.con.execute(f"CREATE TABLE {table_name} AS SELECT * FROM raw_df")
+        self._tables: list[str] = [table_name]
+
+    def register_table(self, name: str, source: DataSource) -> None:
+        """Load an additional DataSource into the same DuckDB connection under a named table."""
+        df = source.load()
+        self.con.register(f"_raw_{name}", df)
+        self.con.execute(f"CREATE TABLE {name} AS SELECT * FROM _raw_{name}")
+        self._tables.append(name)
 
     def validate(self, query: str) -> None:
         """Check that a query is safe to run against the in-memory dataset.
@@ -97,21 +105,24 @@ class SQLTool:
         }
 
     def schema(self) -> dict[str, Any]:
-        """Return the schema and row count of the in-memory table.
-
-        Returns:
-            A dict with keys ``columns`` (list of name/type dicts) and ``row_count``.
-        """
-        info = self.con.execute(f"DESCRIBE {self.table_name}").fetchdf()
-        row_count = self.con.execute(
-            f"SELECT COUNT(*) AS n FROM {self.table_name}"
-        ).fetchone()[0]
+        """Return the schema and row count of all registered tables."""
+        tables = {}
+        for tname in self._tables:
+            info = self.con.execute(f"DESCRIBE {tname}").fetchdf()
+            row_count = self.con.execute(f"SELECT COUNT(*) FROM {tname}").fetchone()[0]
+            tables[tname] = {
+                "columns": [
+                    {"name": r["column_name"], "type": r["column_type"]}
+                    for _, r in info.iterrows()
+                ],
+                "row_count": row_count,
+            }
+        # keep backwards-compatible top-level keys from the primary table
+        primary = tables[self.table_name]
         return {
-            "columns": [
-                {"name": r["column_name"], "type": r["column_type"]}
-                for _, r in info.iterrows()
-            ],
-            "row_count": row_count,
+            "columns": primary["columns"],
+            "row_count": primary["row_count"],
+            "tables": tables,
         }
 
     def as_dataframe(self) -> pd.DataFrame:
