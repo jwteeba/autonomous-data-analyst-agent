@@ -157,7 +157,7 @@ cd frontend && API_BASE_URL=http://localhost:8000 streamlit run streamlit_app.py
   table of their own — swap for real tables before running more than one
   worker process.
 - **Single dataset table per query**: the SQL agent queries one `dataset`
-  table per source. `TODO`: Multi-table joins across two connected databases.
+  table per source. `Completed`: Multi-table joins across two connected databases.
 - **Forecasting**: a linear OLS trend, not Prophet/statsmodels seasonal
   models — deliberately labeled "directional only" in every report.
 - **SQL generation without a live LLM**: falls back to a keyword-driven
