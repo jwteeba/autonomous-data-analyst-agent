@@ -11,7 +11,11 @@ from app.config import settings
 from app.graph import agent_graph
 from app.llm import LLMClient
 from app.llm import llm_client as _default_llm_client
-from app.tools.datasource import SnowflakeDataSource, PostgresDataSource, _assert_readonly_sql
+from app.tools.datasource import (
+    SnowflakeDataSource,
+    PostgresDataSource,
+    _assert_readonly_sql,
+)
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,7 +32,6 @@ app = FastAPI(
     version="0.3.0",
 )
 app.mount("/files", StaticFiles(directory=str(OUTPUTS_DIR)), name="files")
-
 
 
 # State store — Postgres-backed when APP_STATE_DATABASE_URL is set,
@@ -92,7 +95,8 @@ class _PgStore:
     def __delitem__(self, key: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
-                sqlalchemy.text(f"DELETE FROM {self._table} WHERE id = :id"), {"id": key}
+                sqlalchemy.text(f"DELETE FROM {self._table} WHERE id = :id"),
+                {"id": key},
             )
 
     def __contains__(self, key: str) -> bool:
@@ -191,17 +195,21 @@ def connect_database(req: ConnectDatabaseRequest):
     if req.db_type == "snowflake":
         if not req.account:
             raise HTTPException(400, "'account' is required for Snowflake connections.")
-        source_obj = SnowflakeDataSource(
-            account=req.account,
-            user=req.user,
-            password=req.password,
-            database=req.database,
-            db_schema=req.db_schema,
-            warehouse=req.warehouse,
-            role=req.role,
-            table=req.table or "_placeholder_",  # tested before table is chosen
-            query=req.query,
-        ) if req.table or req.query else None
+        source_obj = (
+            SnowflakeDataSource(
+                account=req.account,
+                user=req.user,
+                password=req.password,
+                database=req.database,
+                db_schema=req.db_schema,
+                warehouse=req.warehouse,
+                role=req.role,
+                table=req.table or "_placeholder_",  # tested before table is chosen
+                query=req.query,
+            )
+            if req.table or req.query
+            else None
+        )
         source_descriptor: dict[str, Any] = {
             "type": "snowflake",
             "account": req.account,
@@ -217,16 +225,20 @@ def connect_database(req: ConnectDatabaseRequest):
     else:
         if not req.host:
             raise HTTPException(400, "'host' is required for Postgres connections.")
-        source_obj = PostgresDataSource(
-            host=req.host,
-            port=req.port,
-            database=req.database,
-            user=req.user,
-            password=req.password,
-            table=req.table or "_placeholder_",
-            query=req.query,
-            db_schema=req.db_schema,
-        ) if req.table or req.query else None
+        source_obj = (
+            PostgresDataSource(
+                host=req.host,
+                port=req.port,
+                database=req.database,
+                user=req.user,
+                password=req.password,
+                table=req.table or "_placeholder_",
+                query=req.query,
+                db_schema=req.db_schema,
+            )
+            if req.table or req.query
+            else None
+        )
         source_descriptor = {
             "type": "postgres",
             "host": req.host,
@@ -243,13 +255,23 @@ def connect_database(req: ConnectDatabaseRequest):
     try:
         _test_source = (
             SnowflakeDataSource(
-                account=req.account, user=req.user, password=req.password,
-                database=req.database, db_schema=req.db_schema,
-                warehouse=req.warehouse, role=req.role, table="_test_",
-            ) if req.db_type == "snowflake"
+                account=req.account,
+                user=req.user,
+                password=req.password,
+                database=req.database,
+                db_schema=req.db_schema,
+                warehouse=req.warehouse,
+                role=req.role,
+                table="_test_",
+            )
+            if req.db_type == "snowflake"
             else PostgresDataSource(
-                host=req.host, port=req.port, database=req.database,
-                user=req.user, password=req.password, table="_test_",
+                host=req.host,
+                port=req.port,
+                database=req.database,
+                user=req.user,
+                password=req.password,
+                table="_test_",
                 db_schema=req.db_schema,
             )
         )
@@ -258,7 +280,11 @@ def connect_database(req: ConnectDatabaseRequest):
         raise HTTPException(400, f"Could not connect: {e}") from e
 
     dataset_id = uuid.uuid4().hex[:10]
-    DATASETS[dataset_id] = {"id": dataset_id, "name": req.name, "source": source_descriptor}
+    DATASETS[dataset_id] = {
+        "id": dataset_id,
+        "name": req.name,
+        "source": source_descriptor,
+    }
     return {"dataset_id": dataset_id, "name": req.name, "status": "connected"}
 
 
@@ -269,6 +295,7 @@ def list_connection_tables(dataset_id: str):
     if not ds:
         raise HTTPException(404, "Dataset not found")
     from app.tools.datasource import build_data_source
+
     src = ds["source"]
     # Need a valid table/query to build the source; use a dummy for list_tables
     probe = {**src, "table": src.get("table") or "_probe_", "query": None}
@@ -341,7 +368,10 @@ async def analyze(req: AnalyzeRequest):
 
     initial_state = {
         "question": req.question,
-        "dataset_source": {**ds["source"], **(({"table": req.table, "query": None}) if req.table else {})},
+        "dataset_source": {
+            **ds["source"],
+            **(({"table": req.table, "query": None}) if req.table else {}),
+        },
         "dataset_name": req.dataset_name or ds["name"],
         "extra_sources": resolved_extras,
         "llm_client": llm,

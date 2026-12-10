@@ -326,11 +326,13 @@ with tab_analyze:
                         )
                         for lbl in extra_labels:
                             tbl = lbl.split(".", 1)[1]
-                            extra_tables.append({
-                                "dataset_id": src["dataset_id"],
-                                "table_name": tbl,
-                                "table": tbl,
-                            })
+                            extra_tables.append(
+                                {
+                                    "dataset_id": src["dataset_id"],
+                                    "table_name": tbl,
+                                    "table": tbl,
+                                }
+                            )
                     else:
                         st.warning("No tables found in this connection.")
             else:

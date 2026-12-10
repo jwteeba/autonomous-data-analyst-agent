@@ -6,7 +6,9 @@ from typing import Any, Optional, TypedDict
 class AgentState(TypedDict, total=False):
     # --- input ---
     question: str
-    dataset_source: dict[str, Any]  # {"type": "file", "path": ...} or {"type": "postgres", ...}
+    dataset_source: dict[
+        str, Any
+    ]  # {"type": "file", "path": ...} or {"type": "postgres", ...}
     dataset_name: str
     extra_sources: list[dict[str, Any]]  # [{"dataset_id": str, "table_name": str}]
 

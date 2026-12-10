@@ -97,7 +97,9 @@ async def sql_agent_node(state: AgentState) -> AgentState:
         return {**state, "trace": trace}
 
     columns = [c["name"] for c in state["schema"]["columns"]]
-    all_tables = state["schema"].get("tables", {"dataset": {"columns": state["schema"]["columns"]}})
+    all_tables = state["schema"].get(
+        "tables", {"dataset": {"columns": state["schema"]["columns"]}}
+    )
     schema_context = "\n".join(
         f"Table `{tname}`: columns={[c['name'] for c in tinfo['columns']]}"
         for tname, tinfo in all_tables.items()
