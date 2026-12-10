@@ -52,9 +52,12 @@ def _chart_trend_with_forecast(trend: dict) -> dict:
     fig.tight_layout()
 
     sig = trend.get("statistically_significant_trend")
+    aic = trend.get("aic", "")
+    method = "Holt's exponential smoothing"
     caption = (
-        f"R²={trend['r_squared']}, slope={trend['slope_per_month']}/month "
-        f"({'statistically significant, p<0.05' if sig else 'not statistically significant at p<0.05'})."
+        f"Forecast method: {method}. "
+        f"AIC={aic}. "
+        f"95% CI ±{trend.get('forecast_95ci_half_width', '?')} on 3-month forecast."
     )
     return {
         "title": "Monthly Revenue Trend & 3-Month Forecast",

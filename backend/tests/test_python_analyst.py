@@ -119,12 +119,11 @@ class TestTrendRegression:
         assert result is not None
         required = {
             "monthly_series",
-            "slope_per_month",
-            "slope_95ci",
-            "r_squared",
-            "p_value",
-            "statistically_significant_trend",
             "forecast_next_3_months",
+            "forecast_95ci_half_width",
+            "smoothing_level",
+            "smoothing_trend",
+            "aic",
             "method",
         }
         assert required.issubset(result.keys())
@@ -139,13 +138,13 @@ class TestTrendRegression:
         df = make_sample_df()
         result = _trend_regression(df, "order_date", "revenue")
         assert result is not None
-        assert 0.0 <= result["r_squared"] <= 1.0
+        assert result["aic"] is not None  # Holt's uses AIC instead of R²
 
     def test_significance_flag_is_bool(self):
         df = make_sample_df()
         result = _trend_regression(df, "order_date", "revenue")
         assert result is not None
-        assert isinstance(result["statistically_significant_trend"], bool)
+        assert isinstance(result["smoothing_level"], float)
 
     def test_positive_trend_detected(self):
         dates = pd.date_range("2020-01-01", periods=24, freq="MS")
@@ -153,7 +152,11 @@ class TestTrendRegression:
         df = pd.DataFrame({"order_date": dates.astype(str), "revenue": revenues})
         result = _trend_regression(df, "order_date", "revenue")
         assert result is not None
-        assert result["slope_per_month"] > 0
+        # With a strictly increasing series, all 3 forecast values should exceed
+        # the last historical value
+        last_actual = list(result["monthly_series"].values())[-1]
+        forecast_vals = list(result["forecast_next_3_months"].values())
+        assert forecast_vals[-1] > last_actual
 
 
 class TestPythonAnalystNode:

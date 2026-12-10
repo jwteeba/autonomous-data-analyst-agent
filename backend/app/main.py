@@ -186,6 +186,10 @@ async def upload_dataset(file: UploadFile = File(...)):
 
 @app.post("/connect-database")
 def connect_database(req: ConnectDatabaseRequest):
+    if req.table and req.query:
+        raise HTTPException(400, "Provide only one of 'table' or 'query', not both.")
+    if not req.table and not req.query:
+        raise HTTPException(400, "Provide either 'table' or 'query'.")
     if req.query:
         try:
             _assert_readonly_sql(req.query)

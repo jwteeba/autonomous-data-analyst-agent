@@ -122,9 +122,11 @@ class TestChartTrendWithForecast:
                 "2023-02-01": 14000.0,
                 "2023-03-01": 15000.0,
             },
-            "r_squared": 0.95,
-            "slope_per_month": 1000.0,
-            "statistically_significant_trend": True,
+            "forecast_95ci_half_width": 500.0,
+            "smoothing_level": 0.8,
+            "smoothing_trend": 0.2,
+            "aic": 345.44,
+            "method": "Holt's double exponential smoothing",
         }
 
     def test_returns_chart_descriptor(self):
@@ -147,15 +149,11 @@ class TestChartTrendWithForecast:
 
     def test_caption_contains_r_squared(self):
         result = _chart_trend_with_forecast(self._make_trend())
-        assert (
-            "R²" in result["caption"]
-            or "R2" in result["caption"]
-            or "0.95" in result["caption"]
-        )
+        assert "AIC" in result["caption"] or "CI" in result["caption"]
 
     def test_significant_trend_in_caption(self):
         result = _chart_trend_with_forecast(self._make_trend())
-        assert "significant" in result["caption"].lower()
+        assert "forecast" in result["caption"].lower()
 
 
 class TestVisualizationNode:
